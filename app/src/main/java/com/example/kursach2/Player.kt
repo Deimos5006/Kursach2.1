@@ -30,6 +30,9 @@ class Player(
     var isGrounded = true
     var isDucking = false
 
+    // Счётчик кадров для анимации бега (смена «спрайтов» ног)
+    private var frameCounter = 0
+
     init {
         // Устанавливаем персонажа точно на уровень земли
         y = groundY - currentHeight
@@ -38,9 +41,9 @@ class Player(
     /** Придать персонажу импульс вверх */
     fun jump() {
         if (isGrounded) {
+            if (isDucking) stopDucking()
             velocityY = jumpImpulse
             isGrounded = false
-            if (isDucking) stopDucking()
         }
     }
 
@@ -66,6 +69,7 @@ class Player(
 
     /** Обновление физики за 1 кадр */
     fun update() {
+        frameCounter++
         if (!isGrounded) {
             y += velocityY
             velocityY += gravity // Применяем гравитацию
@@ -79,11 +83,44 @@ class Player(
         }
     }
 
-    /** Отрисовка на Canvas */
+    /**
+     * Отрисовка динозавра из примитивов Canvas.
+     * Пропорции считаются от текущих размеров, поэтому рисунок всегда
+     * совпадает с хитбоксом. Ноги меняются каждые 6 кадров (анимация бега).
+     */
     fun draw(canvas: Canvas, paint: Paint) {
+        val w = currentWidth
+        val h = currentHeight
         paint.color = Color.DKGRAY
-        // Прямоугольник персонажа
-        canvas.drawRect(x, y, x + currentWidth, y + currentHeight, paint)
+
+        // Какая нога поднята (только при беге по земле)
+        val legPhase = (frameCounter / 6) % 2
+        val liftA = if (isGrounded && legPhase == 0) 0.12f * h else 0f
+        val liftB = if (isGrounded && legPhase == 1) 0.12f * h else 0f
+
+        if (!isDucking) {
+            // Хвост, туловище, голова
+            canvas.drawRect(x, y + 0.36f * h, x + 0.16f * w, y + 0.50f * h, paint)
+            canvas.drawRect(x + 0.12f * w, y + 0.30f * h, x + 0.72f * w, y + 0.80f * h, paint)
+            canvas.drawRect(x + 0.50f * w, y, x + w, y + 0.34f * h, paint)
+            // Лапки-руки
+            canvas.drawRect(x + 0.66f * w, y + 0.50f * h, x + 0.82f * w, y + 0.58f * h, paint)
+            // Ноги
+            canvas.drawRect(x + 0.24f * w, y + 0.80f * h, x + 0.38f * w, y + h - liftA, paint)
+            canvas.drawRect(x + 0.48f * w, y + 0.80f * h, x + 0.62f * w, y + h - liftB, paint)
+            // Глаз
+            paint.color = Color.parseColor("#F7F7F7")
+            canvas.drawRect(x + 0.80f * w, y + 0.07f * h, x + 0.88f * w, y + 0.15f * h, paint)
+        } else {
+            // Пригнувшийся динозавр: вытянутое тело, голова вперёд
+            canvas.drawRect(x, y + 0.20f * h, x + 0.12f * w, y + 0.40f * h, paint)
+            canvas.drawRect(x + 0.08f * w, y + 0.15f * h, x + 0.76f * w, y + 0.75f * h, paint)
+            canvas.drawRect(x + 0.68f * w, y + 0.05f * h, x + w, y + 0.50f * h, paint)
+            canvas.drawRect(x + 0.20f * w, y + 0.75f * h, x + 0.32f * w, y + h - liftA * 0.6f, paint)
+            canvas.drawRect(x + 0.46f * w, y + 0.75f * h, x + 0.58f * w, y + h - liftB * 0.6f, paint)
+            paint.color = Color.parseColor("#F7F7F7")
+            canvas.drawRect(x + 0.86f * w, y + 0.12f * h, x + 0.93f * w, y + 0.22f * h, paint)
+        }
     }
 
     /**

@@ -19,6 +19,13 @@ class GameView(
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val scoreManager = ScoreManager(context)
 
+    /**
+     * Общий замок: игровой поток (физика + отрисовка) и UI-поток (касания, кнопки)
+     * работают с одними и теми же объектами, поэтому доступ к ним синхронизирован.
+     */
+    private val lock = Any()
+
+    @Volatile
     var state: GameState = GameState.START
         private set
 
@@ -29,17 +36,26 @@ class GameView(
     private var groundY = 0f
     private var gameSpeed = 14f
     private val initialSpeed = 14f
+    private val maxSpeed = 32f
     private var score = 0f
+    private var highScore = 0
 
     private var startY = 0f
+    private var swipedDown = false
 
     init {
+        highScore = scoreManager.getHighScore()
         holder.addCallback(this)
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
-        groundY = height * 0.75f
-        resetGame()
+        synchronized(lock) {
+            groundY = height * 0.75f
+            // При возврате из фона сохраняем ход партии, а не сбрасываем её
+            if (player == null || state == GameState.START) {
+                resetGame()
+            }
+        }
 
         gameThread = GameThread(holder, this).apply {
             isRunning = true
@@ -63,62 +79,86 @@ class GameView(
     }
 
     fun startGame() {
-        resetGame()
-        state = GameState.RUNNING
-        onStateChanged(state, score.toInt(), scoreManager.getHighScore())
+        synchronized(lock) {
+            resetGame()
+            state = GameState.RUNNING
+        }
+        onStateChanged(GameState.RUNNING, 0, highScore)
+    }
+
+    /** Возврат в стартовое меню */
+    fun showMenu() {
+        synchronized(lock) {
+            resetGame()
+            state = GameState.START
+        }
+        onStateChanged(GameState.START, 0, highScore)
     }
 
     fun togglePause() {
-        if (state == GameState.RUNNING) {
-            state = GameState.PAUSED
-        } else if (state == GameState.PAUSED) {
-            state = GameState.RUNNING
+        val newState: GameState
+        val currentScore: Int
+        synchronized(lock) {
+            state = when (state) {
+                GameState.RUNNING -> GameState.PAUSED
+                GameState.PAUSED -> GameState.RUNNING
+                else -> state
+            }
+            newState = state
+            currentScore = score.toInt()
         }
-        onStateChanged(state, score.toInt(), scoreManager.getHighScore())
+        onStateChanged(newState, currentScore, highScore)
+    }
+
+    /** Поставить на паузу, только если игра идёт (вызывается при сворачивании приложения) */
+    fun pauseIfRunning() {
+        if (state == GameState.RUNNING) togglePause()
     }
 
     private fun resetGame() {
         score = 0f
         gameSpeed = initialSpeed
+        swipedDown = false
         obstacles.clear()
         player = Player(100f, groundY)
         background = Background(width.toFloat(), groundY)
     }
 
-    /** Обновление координат и физики */
+    /** Обновление координат и физики (вызывается из игрового потока) */
     fun updatePhysics() {
-        if (state != GameState.RUNNING) return
+        synchronized(lock) {
+            if (state != GameState.RUNNING) return
 
-        score += 0.15f
-        gameSpeed += 0.0015f // Постепенное увеличение сложности (скорости)
+            score += 0.15f
+            if (gameSpeed < maxSpeed) gameSpeed += 0.0015f // Постепенное усложнение
 
-        background?.update(gameSpeed)
-        player?.update()
+            background?.update(gameSpeed)
+            player?.update()
 
-        // Генерация препятствий с минимальным интервалом
-        val minDistance = 450f + gameSpeed * 10f
-        if (obstacles.isEmpty() || (width - obstacles.last().x) > minDistance) {
-            if (Random.nextFloat() < 0.7f) {
-                val type = ObstacleType.values().random()
-                obstacles.add(Obstacle(width.toFloat(), type, groundY))
-            }
-        }
-
-        // Обновление и проверка столкновения по AABB-алгоритму
-        val iterator = obstacles.iterator()
-        while (iterator.hasNext()) {
-            val obstacle = iterator.next()
-            obstacle.update(gameSpeed)
-
-            player?.let { p ->
-                if (RectF.intersects(p.getCollisionBounds(), obstacle.getCollisionBounds())) {
-                    handleGameOver()
-                    return
+            // Генерация препятствий с минимальным интервалом
+            val minDistance = 450f + gameSpeed * 10f
+            if (obstacles.isEmpty() || (width - obstacles.last().x) > minDistance) {
+                if (Random.nextFloat() < 0.7f) {
+                    val type = ObstacleType.values().random()
+                    obstacles.add(Obstacle(width.toFloat(), type, groundY))
                 }
             }
 
-            if (obstacle.isOffScreen()) {
-                iterator.remove()
+            // Обновление и проверка столкновения по AABB-алгоритму
+            val iterator = obstacles.iterator()
+            while (iterator.hasNext()) {
+                val obstacle = iterator.next()
+                obstacle.update(gameSpeed)
+
+                val p = player
+                if (p != null && RectF.intersects(p.getCollisionBounds(), obstacle.getCollisionBounds())) {
+                    handleGameOver()
+                    return
+                }
+
+                if (obstacle.isOffScreen()) {
+                    iterator.remove()
+                }
             }
         }
     }
@@ -127,60 +167,66 @@ class GameView(
         state = GameState.GAME_OVER
         val finalScore = score.toInt()
         scoreManager.updateHighScore(finalScore)
-        onStateChanged(state, finalScore, scoreManager.getHighScore())
+        highScore = scoreManager.getHighScore()
+        onStateChanged(state, finalScore, highScore)
     }
 
     /** Отрисовка текущего кадра */
     fun drawGame(canvas: Canvas) {
-        canvas.drawColor(Color.parseColor("#F7F7F7"))
+        synchronized(lock) {
+            canvas.drawColor(Color.parseColor("#F7F7F7"))
 
-        background?.draw(canvas, paint)
-        player?.draw(canvas, paint)
+            background?.draw(canvas, paint)
+            player?.draw(canvas, paint)
 
-        for (obstacle in obstacles) {
-            obstacle.draw(canvas, paint)
-        }
+            for (obstacle in obstacles) {
+                obstacle.draw(canvas, paint)
+            }
 
-        // Отрисовка счета
-        paint.color = Color.DKGRAY
-        paint.textSize = 44f
-        paint.isFakeBoldText = true
-        canvas.drawText("SCORE: ${score.toInt()}", 40f, 80f, paint)
-        canvas.drawText("HI: ${scoreManager.getHighScore()}", width - 260f, 80f, paint)
+            // Счёт и рекорд слева сверху (справа находится кнопка паузы)
+            paint.color = Color.DKGRAY
+            paint.textSize = 44f
+            paint.isFakeBoldText = true
+            canvas.drawText("SCORE: ${score.toInt()}", 40f, 80f, paint)
+            canvas.drawText("HI: $highScore", 40f, 135f, paint)
 
-        if (state == GameState.PAUSED) {
-            paint.textSize = 80f
-            canvas.drawText("PAUSED", width / 2f - 140f, height / 2f, paint)
+            if (state == GameState.PAUSED) {
+                paint.textSize = 80f
+                canvas.drawText("PAUSED", width / 2f - 140f, height / 2f, paint)
+            }
         }
     }
 
-    /** Обработка жестких нажатий и свайпов */
+    /** Обработка нажатий и свайпов */
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (state != GameState.RUNNING) return super.onTouchEvent(event)
 
-        when (event.action) {
-            MotionEvent.ACTION_DOWN -> {
-                startY = event.y
-            }
-            MotionEvent.ACTION_MOVE -> {
-                val deltaY = event.y - startY
-                if (deltaY > 80f) {
-                    player?.startDucking()
+        synchronized(lock) {
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    startY = event.y
+                    swipedDown = false
                 }
-            }
-            MotionEvent.ACTION_UP -> {
-                val deltaY = event.y - startY
-                if (deltaY < 80f && deltaY > -80f) {
-                    // Короткий тап — Прыжок
+                MotionEvent.ACTION_MOVE -> {
+                    if (event.y - startY > 80f) {
+                        swipedDown = true
+                        player?.startDucking()
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (swipedDown) {
+                        // Отпустили свайп вниз — выпрямиться
+                        player?.stopDucking()
+                    } else {
+                        // Короткий тап или свайп вверх — прыжок
+                        player?.stopDucking()
+                        player?.jump()
+                    }
+                    swipedDown = false
+                }
+                MotionEvent.ACTION_CANCEL -> {
                     player?.stopDucking()
-                    player?.jump()
-                } else if (deltaY <= -80f) {
-                    // Свайп вверх — Прыжок
-                    player?.stopDucking()
-                    player?.jump()
-                } else {
-                    // Отпустили свайп вниз — прекратить пригибаться
-                    player?.stopDucking()
+                    swipedDown = false
                 }
             }
         }

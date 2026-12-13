@@ -9,14 +9,14 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- 2. Кнопка Паузы поверх игры -->
+    <!-- 2. Кнопка паузы поверх игры -->
     <Button
         android:id="@+id/btnPause"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|end"
         android:layout_margin="16dp"
-        android:text="Pause"
+        android:text="Пауза"
         android:visibility="gone" />
 
     <!-- 3. Стартовый оверлей -->
@@ -25,10 +25,13 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="#F7F7F7"
+        android:clickable="true"
+        android:focusable="true"
         android:gravity="center"
         android:orientation="vertical">
 
         <TextView
+            android:id="@+id/tvTitle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Динозаврик-прыгун"
@@ -58,6 +61,8 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="#80000000"
+        android:clickable="true"
+        android:focusable="true"
         android:gravity="center"
         android:orientation="vertical"
         android:visibility="gone">
@@ -92,6 +97,13 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="24dp"
             android:text="Играть снова" />
+
+        <Button
+            android:id="@+id/btnMenu"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="В меню" />
     </LinearLayout>
 
 </FrameLayout>
