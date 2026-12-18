@@ -1,5 +1,8 @@
 *.iml
 .gradle
+.idea/
+*.iws
+*.ipr
 /local.properties
 /.idea/caches
 /.idea/libraries
